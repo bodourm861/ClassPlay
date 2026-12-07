@@ -1,0 +1,115 @@
+rules_version = '2';
+// ClassPlay — Firestore security rules (free Spark plan).
+// Firebase console → Firestore Database → Rules → replace everything with this file → Publish.
+//
+// • Teachers (email sign-in) can only see and change their own lessons, questions, sessions and results.
+// • Students (silent anonymous sign-in, no account) can:
+//     - read the answer-free live state of a game whose code they know,
+//     - join once with a unique first name, while the game accepts joiners,
+//     - create ONE answer per question, ONLY for the question the teacher has opened,
+//       only while not paused and before the timer ends. They cannot change it afterwards.
+//   They can never read question banks, answer keys, other students' answers or the student list.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isTeacher() { return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'; }
+    function ownsDoc() { return isTeacher() && resource.data.owner == request.auth.uid; }
+    function createsOwn() { return isTeacher() && request.resource.data.owner == request.auth.uid; }
+    function liveData(sid) { return get(/databases/$(database)/documents/live/$(sid)).data; }
+    function ownsLive(sid) { return isTeacher() && liveData(sid).owner == request.auth.uid; }
+
+    function joinOpen(s) {
+      return s.status != 'ended'
+        && s.get('locked', false) == false
+        && (s.status == 'lobby' || s.get('allowLateJoin', true) == true);
+    }
+    function acceptsAnswer(s, q) {
+      return s.status == 'running'
+        && s.get('paused', false) == false
+        && s.phase == 'open'
+        && s.qIndex == q
+        && (s.timer.get('enabled', false) == false
+            || request.time < s.timer.openedAt + duration.value(s.timer.dur + 2, 's'));
+    }
+    function activePlayer(sid) {
+      return exists(/databases/$(database)/documents/live/$(sid)/players/$(request.auth.uid))
+        && get(/databases/$(database)/documents/live/$(sid)/players/$(request.auth.uid)).data.removed == false;
+    }
+
+    // ---------- Revision Library (teacher only) ----------
+    match /lessons/{id} {
+      allow read, update, delete: if ownsDoc();
+      allow create: if createsOwn();
+      match /{sub}/{doc} {
+        allow read, write: if isTeacher()
+          && get(/databases/$(database)/documents/lessons/$(id)).data.owner == request.auth.uid;
+      }
+    }
+
+    // ---------- Sessions incl. answer keys & reports (teacher only) ----------
+    match /sessions/{sid} {
+      allow read, update, delete: if ownsDoc();
+      allow create: if createsOwn();
+    }
+
+    // join code → session id (anyone may look up ONE code; nobody can list codes)
+    match /codes/{code} {
+      allow get: if true;
+      allow create: if createsOwn();
+      allow delete: if ownsDoc();
+    }
+
+    // ---------- Live game ----------
+    match /live/{sid} {
+      allow get: if true;                       // answer-free state; listing all games is not allowed
+      allow create: if createsOwn();
+      allow update: if ownsDoc() && request.resource.data.owner == resource.data.owner;
+      allow delete: if ownsDoc();
+
+      match /meta/{d} {                         // scores/ranks published by the teacher
+        allow get: if true;
+        allow write: if ownsLive(sid);
+      }
+
+      match /names/{key} {                      // one document per name → names are unique
+        allow get: if signedIn();
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['uid'])
+          && request.resource.data.uid == request.auth.uid;
+        allow delete: if ownsLive(sid);
+      }
+
+      match /players/{uid} {
+        allow get: if signedIn() && (request.auth.uid == uid || ownsLive(sid));
+        allow list: if ownsLive(sid);
+        allow create: if signedIn() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['name', 'nameKey', 'removed', 'joinedAt'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 24
+          && request.resource.data.nameKey == request.resource.data.name.lower()
+          && request.resource.data.removed == false
+          && request.resource.data.joinedAt == request.time
+          && getAfter(/databases/$(database)/documents/live/$(sid)/names/$(request.resource.data.nameKey)).data.uid == uid
+          && joinOpen(liveData(sid).state);
+        allow update, delete: if ownsLive(sid);
+      }
+
+      match /answers/{aid} {
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['uid', 'q', 'value', 'at'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.q is int
+          && aid == request.auth.uid + '_' + string(request.resource.data.q)
+          && request.resource.data.at == request.time
+          && activePlayer(sid)
+          && acceptsAnswer(liveData(sid).state, request.resource.data.q);
+        allow get, list: if ownsLive(sid);
+        // only the teacher's dashboard adds the grading
+        allow update: if ownsLive(sid)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['correct', 'points']);
+        allow delete: if ownsLive(sid);
+      }
+    }
+  }
+}

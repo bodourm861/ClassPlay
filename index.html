@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClassPlay – free live revision games for your class</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎮</text></svg>">
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body class="student">
+<div class="s-wrap">
+  <div class="s-top"><span>🎮 ClassPlay</span><a class="who" style="color:#fff;text-decoration:none" href="teacher.html">Teacher sign in ➜</a></div>
+  <main class="s-main">
+    <div class="s-card">
+      <div class="big-emoji bounce">🎯</div>
+      <div class="s-title">Join a game</div>
+      <p class="s-sub">Type the code your teacher shared</p>
+      <form action="play.html" method="get">
+        <input class="s-input" name="s" placeholder="GAME CODE" maxlength="6" autocomplete="off" autocapitalize="characters" required aria-label="Game code">
+        <button class="s-btn go">Next ➜</button>
+      </form>
+      <p class="s-sub" style="margin-top:22px;font-size:15px">Are you a teacher? <a href="teacher.html">Open the teacher dashboard</a></p>
+    </div>
+  </main>
+</div>
+</body>
+</html>
